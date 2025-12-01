@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doom風 プラズマシューター</title>
+    <!-- Three.js r128のCDNを使用 --><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        /* ゲーム全体の設定 */
+        body { margin: 0; overflow: hidden; background-color: #200000; font-family: monospace; }
+        canvas { display: block; }
+
+        /* UIオーバーレイ */
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            font-family: 'Courier New', Courier, monospace; /* レトロなフォント */
+            color: #ff0000; /* レトロな赤 */
+            text-shadow: 1px 1px 2px #000;
+        }
+
+        /* クロスヘア（照準） - シンプルな十字に */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 30px;
+            height: 30px;
+            box-sizing: border-box;
+            border: none;
+            z-index: 10;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background-color: #00ff00; /* プラズマカラーの緑 */
+            box-shadow: 0 0 5px rgba(0, 255, 0, 0.8);
+            opacity: 0.9;
+        }
+        #crosshair::before {
+            width: 2px;
+            height: 100%;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+        #crosshair::after {
+            height: 2px;
+            width: 100%;
+            top: 50%;
+            left: 0;
+            transform: translateY(-50%);
+        }
+
+        /* HUD (Heads-Up Display) - 画面下部 */
+        #retro-hud {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 70px;
+            background-color: rgba(30, 30, 30, 0.9); /* 暗い背景 */
+            border-top: 4px solid #880000; /* 赤い境界線 */
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding: 0 20px;
+            box-sizing: border-box;
+            font-size: 24px;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .hud-item {
+            text-align: center;
+            padding: 5px 10px;
+            border: 2px solid #550000;
+            border-radius: 4px;
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+        .hud-value {
+            font-size: 36px;
+            font-weight: bold;
+            color: #ffff00; /* 黄色で強調 */
+        }
+        
+        /* メッセージ表示 */
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            color: #ff0000;
+            padding: 10px 20px;
+            border-radius: 8px;
+            text-align: center;
+            font-size: 20px;
+            pointer-events: none;
+            transition: opacity 0.3s;
+            z-index: 10;
+            border: 2px solid #ff0000;
+        }
+
+        /* ブロッカー/インストラクション画面 */
+        #blocker {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            color: #ff0000;
+            font-size: 24px;
+            z-index: 20;
+        }
+
+        #instructions {
+            background-color: #330000;
+            padding: 30px 40px;
+            border-radius: 12px;
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.5);
+            border: 4px solid #ff0000;
+        }
+
+        #instructions button {
+            background-color: #880000;
+            color: #ffff00;
+            border: none;
+            padding: 15px 30px;
+            margin-top: 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 20px;
+            transition: background-color 0.3s, transform 0.1s;
+        }
+
+        #instructions button:hover {
+            background-color: #cc0000;
+        }
+        #instructions button:active {
+            transform: scale(0.98);
+        }
+        
+        /* ミニマップコンテナ */
+        #minimap-container {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            width: 150px;
+            height: 150px;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 0 10px rgba(255, 0, 0, 0.5);
+            pointer-events: none;
+            z-index: 10;
+            border: 2px solid #ff0000;
+        }
+        #minimap {
+            display: block;
+            background: rgba(0, 0, 0, 0.7);
+        }
+    </style>
+</head>
+<body>
+    <!-- ポインターロックのためのブロック要素 --><div id="blocker">
+        <div id="instructions">
+            <p><strong>プラズマシューター: 地獄の迷宮</strong></p>
+            <p>マウスをクリックしてロックし、操作を開始します。</p>
+            <ul style="list-style: none; padding: 0;">
+                <li><strong>移動:</strong> W (前進), S (後退), A (左), D (右)</li>
+                <li><strong>視点:</strong> マウス移動</li>
+                <li><strong>射撃:</strong> マウスクリック</li>
+            </ul>
+            <p>モンスターを倒し、ステージを進め！</p>
+            <button id="start-button">戦闘開始</button>
+        </div>
+    </div>
+
+    <!-- UIオーバーレイ --><div id="ui-overlay">
+        <!-- ミニマップ --><div id="minimap-container">
+            <canvas id="minimap"></canvas>
+        </div>
+        <!-- クロスヘア --><div id="crosshair"></div>
+        <!-- メッセージ表示 --><div id="info">準備完了</div>
+        
+        <!-- レトロHUD -->
+        <div id="retro-hud">
+            <!-- ステージ表示を左端に追加 -->
+            <div class="hud-item" style="border-color: #ff8800;">
+                STAGE<br>
+                <span class="hud-value" id="current-stage-hud">1</span> / 5
+            </div>
+            <!-- 体力 -->
+            <div class="hud-item" style="border-color: #00ff00;">
+                HEALTH<br>
+                <span class="hud-value" id="current-health-hud">200</span>%
+            </div>
+            <!-- スコア/キル数 -->
+            <div class="hud-item" style="border-color: #ffff00;">
+                KILLS<br>
+                <span class="hud-value" id="score-value">0</span>
+            </div>
+            <!-- 弾薬 (ここでは無限弾薬として、常に999を表示) -->
+            <div class="hud-item" style="border-color: #ff0000;">
+                AMMO<br>
+                <span class="hud-value">999</span>
+            </div>
+        </div>
+
+    </div>
+
+    <script type="module">
+        // Three.js関連のグローバル変数
+        let camera, scene, renderer;
+        let controls; // PointerLockControls
+        let raycaster; // 射撃判定用
+        let score = 0;
+        
+        // --- ステージとゲーム管理の変数 ---
+        let currentStage = 1;
+        const totalStages = 5;
+        let bossSpawned = false;
+        // ----------------------------------
+
+        // プレイヤーの体力設定
+        const maxHealth = 200;
+        let currentHealth = maxHealth;
+        const damagePerHit = 10; // モンスターから受けるダメージ
+
+        // ゲーム制御変数
+        let moveForward = false;
+        let moveBackward = false;
+        let moveLeft = false;
+        let moveRight = false;
+        let prevTime = performance.now();
+        const velocity = new THREE.Vector3(); // プレイヤーの移動速度ベクトル
+        const direction = new THREE.Vector3(); // プレイヤーの移動方向ベクトル
+        
+        // 衝突判定用のオブジェクトとターゲット
+        let walls = [];
+        let monsters = [];
+        let plasmaBeam = null; 
+        let weaponMesh = null; // 武器モデル
+        const playerRadius = 0.5;
+        const plasmaOffset = 0.5; // プラズマの始点をカメラからずらす距離
+
+        // モンスターのAI設定
+        const normalMonsterBaseSpeed = 5.0; 
+        const bossMonsterBaseSpeed = 7.0;   
+        const attackRange = 3.0;
+
+        const blocker = document.getElementById('blocker');
+        const scoreValueDisplay = document.getElementById('score-value');
+        const startButton = document.getElementById('start-button');
+        const infoDisplay = document.getElementById('info');
+        const currentHealthDisplay = document.getElementById('current-health-hud');
+        const currentStageDisplay = document.getElementById('current-stage-hud');
+
+        // --- ミニマップ関連変数 ---
+        let minimapCanvas, minimapContext;
+        const mapSize = 150; 
+        const worldSize = 100; // ゲームワールドの範囲 (-50 to 50)
+        const mapScale = mapSize / worldSize; 
+        const playerDotSize = 6;
+        const monsterDotSize = 4;
+        // -------------------------
+
+        // --- ステージごとの設定データ ---
+        const stageConfigs = [
+            // Stage 1: チュートリアル
+            {
+                monsterCount: 5,
+                monsterHealth: 3,
+                monsterSpeed: normalMonsterBaseSpeed * 1.0,
+                bossHealth: 15,
+                bossSpeed: bossMonsterBaseSpeed * 1.0,
+                wallConfig: 'maze1'
+            },
+            // Stage 2: 敵の増加
+            {
+                monsterCount: 8,
+                monsterHealth: 4,
+                monsterSpeed: normalMonsterBaseSpeed * 1.1,
+                bossHealth: 20,
+                bossSpeed: bossMonsterBaseSpeed * 1.1,
+                wallConfig: 'maze2'
+            },
+            // Stage 3: 敵の体力とスピードが向上
+            {
+                monsterCount: 10,
+                monsterHealth: 5,
+                monsterSpeed: normalMonsterBaseSpeed * 1.3,
+                bossHealth: 25,
+                bossSpeed: bossMonsterBaseSpeed * 1.2,
+                wallConfig: 'maze3'
+            },
+            // Stage 4: 敵がさらに手ごわく
+            {
+                monsterCount: 12,
+                monsterHealth: 6,
+                monsterSpeed: normalMonsterBaseSpeed * 1.5,
+                bossHealth: 30,
+                bossSpeed: bossMonsterBaseSpeed * 1.3,
+                wallConfig: 'maze4'
+            },
+            // Stage 5: 最終決戦
+            {
+                monsterCount: 15,
+                monsterHealth: 7,
+                monsterSpeed: normalMonsterBaseSpeed * 1.7,
+                bossHealth: 40,
+                bossSpeed: bossMonsterBaseSpeed * 1.4,
+                wallConfig: 'maze5'
+            }
+        ];
+
+        /**
+         * Three.jsの初期化処理
+         */
+        function init() {
+            // シーンの作成
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000); // 真っ黒
+            scene.fog = new THREE.Fog(0x000000, 5, 100); // 濃い霧で遠景を隠す
+
+            // カメラの作成
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 0, 0); 
+
+            // レンダラーの作成
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // PointerLockControlsの初期化
+            controls = new PointerLockControls(camera, document.body);
+            scene.add(controls.getObject()); 
+
+            // 武器モデルの作成とカメラへの追加
+            createWeapon();
+
+            // Pointer Lock APIのイベントリスナー設定
+            setupPointerLock();
+            
+            // Raycasterの初期化（射撃用）
+            raycaster = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -1), 0, 100);
+
+            // --- プラズマビームの初期化 ---
+            const plasmaRadius = 0.15;
+            const plasmaGeometry = new THREE.CylinderGeometry(plasmaRadius, plasmaRadius, 1, 8); 
+            plasmaGeometry.rotateX(Math.PI / 2); 
+
+            const plasmaMaterial = new THREE.MeshBasicMaterial({ 
+                color: 0x00ff00, // 緑のプラズマ
+                emissive: 0x00ff00, 
+                emissiveIntensity: 5.0, 
+                transparent: true,
+                opacity: 0.8,
+                depthWrite: false 
+            });
+            plasmaBeam = new THREE.Mesh(plasmaGeometry, plasmaMaterial);
+            plasmaBeam.visible = false;
+            scene.add(plasmaBeam);
+            // ---------------------------------------------
+
+            // --- ミニマップの初期化 ---
+            minimapCanvas = document.getElementById('minimap');
+            minimapContext = minimapCanvas.getContext('2d');
+            minimapCanvas.width = mapSize;
+            minimapCanvas.height = mapSize;
+            // --------------------------
+
+            // 照明の構築 (ステージ間で共通)
+            createLights();
+            
+            // 環境の構築（ステージ1から開始）
+            loadStage(currentStage);
+
+            // イベントリスナーの設定
+            setupEventListeners();
+            
+            // 初期スコア表示と体力表示
+            updateScoreDisplay();
+            updateHealthDisplay();
+            updateStageDisplay();
+        }
+
+        /**
+         * 武器モデルを作成し、カメラにアタッチする
+         */
+        function createWeapon() {
+            // シンプルなプラズマガン風のメッシュを作成
+            const bodyGeometry = new THREE.BoxGeometry(0.2, 0.15, 0.8);
+            const barrelGeometry = new THREE.CylinderGeometry(0.05, 0.05, 1.0, 8);
+            const handleGeometry = new THREE.BoxGeometry(0.1, 0.3, 0.2);
+
+            const weaponMaterial = new THREE.MeshLambertMaterial({ color: 0x444444 });
+            
+            const body = new THREE.Mesh(bodyGeometry, weaponMaterial);
+            const barrel = new THREE.Mesh(barrelGeometry, weaponMaterial);
+            const handle = new THREE.Mesh(handleGeometry, weaponMaterial);
+
+            // 位置調整 (カメラの視点から少し右下、手前に配置)
+            body.position.set(0, 0.05, -0.1); 
+            barrel.rotation.x = Math.PI / 2;
+            barrel.position.set(0, 0.05, -0.5);
+            handle.position.set(0, -0.15, 0.3);
+
+            weaponMesh = new THREE.Object3D();
+            weaponMesh.add(body, barrel, handle);
+
+            // カメラを基準とした位置に設定
+            weaponMesh.position.set(0.6, -0.4, -1.0); 
+
+            // カメラの子として追加し、常に一緒に動くようにする
+            camera.add(weaponMesh);
+        }
+
+        /**
+         * Pointer Lock APIの設定
+         */
+        function setupPointerLock() {
+            startButton.addEventListener('click', () => {
+                controls.lock();
+            });
+
+            controls.addEventListener('lock', function () {
+                blocker.style.display = 'none';
+                infoDisplay.style.opacity = '1';
+                document.getElementById('retro-hud').style.opacity = '1';
+                document.getElementById('minimap-container').style.opacity = '1';
+                infoDisplay.innerHTML = `STAGE ${currentStage} START!`;
+                setTimeout(() => { infoDisplay.innerHTML = 'READY'; }, 2000);
+            });
+
+            controls.addEventListener('unlock', function () {
+                if (currentHealth > 0 && currentStage <= totalStages) {
+                     infoDisplay.innerHTML = '<strong>PAUSED</strong><br>再開するにはクリック';
+                }
+                blocker.style.display = 'flex';
+                document.getElementById('instructions').style.display = 'block';
+                startButton.textContent = '再開';
+
+                infoDisplay.style.opacity = '0.5';
+                document.getElementById('retro-hud').style.opacity = '0.5';
+                document.getElementById('minimap-container').style.opacity = '0.5';
+            });
+        }
+
+        /**
+         * イベントリスナーの設定（キーボード、マウス、ウィンドウリサイズ）
+         */
+        function setupEventListeners() {
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            document.addEventListener('click', onMouseDown);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        /**
+         * ウィンドウリサイズ時の処理
+         */
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        /**
+         * キー押下時の処理
+         */
+        function onKeyDown(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyD': moveRight = true; break;
+            }
+        }
+
+        /**
+         * キー解除時の処理
+         */
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyD': moveRight = false; break;
+            }
+        }
+
+        /**
+         * マウスダウン（射撃）時の処理
+         */
+        function onMouseDown() {
+            if (controls.isLocked === true && currentHealth > 0) {
+                
+                const cameraDirection = new THREE.Vector3();
+                camera.getWorldDirection(cameraDirection);
+                
+                const plasmaOrigin = new THREE.Vector3();
+                camera.getWorldPosition(plasmaOrigin);
+
+                // 始点をカメラからわずかに前方にオフセット
+                plasmaOrigin.addScaledVector(cameraDirection, plasmaOffset);
+
+                plasmaBeam.visible = true;
+
+                raycaster.setFromCamera(new THREE.Vector2(), camera);
+
+                const intersects = raycaster.intersectObjects(monsters, false);
+                
+                let actualDistance;
+
+                if (intersects.length > 0) {
+                    const hitMonster = intersects[0].object;
+                    const distance = intersects[0].distance;
+                    
+                    actualDistance = distance - plasmaOffset; 
+                    
+                    damageMonster(hitMonster);
+                } else {
+                    actualDistance = 100 - plasmaOffset;
+                }
+
+                // --- プラズマビームのジオメトリと位置を更新 ---
+                const plasmaLength = Math.max(0.1, actualDistance); 
+
+                plasmaBeam.scale.set(1, 1, plasmaLength); 
+
+                const centerOffset = plasmaLength / 2;
+                const plasmaCenter = new THREE.Vector3().copy(plasmaOrigin).addScaledVector(cameraDirection, centerOffset);
+                
+                plasmaBeam.position.copy(plasmaCenter);
+                plasmaBeam.quaternion.copy(camera.quaternion);
+                // ---------------------------------------------
+
+                // 武器の発射アニメーション (微調整)
+                weaponMesh.position.z = -1.05; // わずかに引く
+                setTimeout(() => {
+                    weaponMesh.position.z = -1.0; // 元に戻す
+                }, 50);
+
+                // 少し遅れてビームを非表示にする
+                setTimeout(() => {
+                    plasmaBeam.visible = false;
+                }, 100); 
+            }
+        }
+
+        /**
+         * モンスターにダメージを与える処理
+         * @param {THREE.Mesh} monster - ダメージを受けるモンスターオブジェクト
+         */
+        function damageMonster(monster) {
+            monster.userData.health--;
+            
+            // ヒット時に赤く光らせる
+            monster.material.emissive.setHex(0xff0000); 
+            setTimeout(() => {
+                // 元の色に戻すか、少し暗くする
+                const baseColor = monster.userData.isBoss ? 0x00ff00 : 0x8800ff;
+                monster.material.emissive.setHex(baseColor);
+            }, 100);
+
+
+            if (monster.userData.health <= 0) {
+                destroyMonster(monster);
+            }
+        }
+
+        /**
+         * モンスターを破壊する処理
+         * @param {THREE.Mesh} monster - 破壊されるモンスターオブジェクト
+         */
+        function destroyMonster(monster) {
+            const index = monsters.indexOf(monster);
+            if (index > -1) {
+                monsters.splice(index, 1);
+            }
+            scene.remove(monster);
+            monster.geometry.dispose();
+            monster.material.dispose();
+            
+            if (monster.userData.isBoss) {
+                // ボス撃破で次のステージへ
+                currentStage++;
+                if (currentStage <= totalStages) {
+                    // まだ次のステージがある
+                    infoDisplay.innerHTML = `<strong>STAGE ${currentStage-1} CLEAR!</strong><br>ボーナス回復 +50`;
+                    currentHealth = Math.min(maxHealth, currentHealth + 50); // ステージクリアボーナス
+                    updateHealthDisplay();
+
+                    controls.unlock();
+                    document.getElementById('instructions').style.display = 'none'; // 通常のインストラクションを隠す
+                    blocker.style.display = 'flex';
+                    startButton.textContent = `STAGE ${currentStage} へ進む`;
+                    
+                    loadStage(currentStage);
+
+                } else {
+                    // 全ステージクリア
+                    infoDisplay.innerHTML = '<strong>完全勝利！</strong><br>全ての地獄の門を閉じました！';
+                    controls.unlock();
+                }
+                return;
+            }
+
+            score++;
+            updateScoreDisplay();
+
+            // モンスターを全て倒したらボスを出現させる
+            if (monsters.length === 0 && !bossSpawned) {
+                spawnBoss();
+                bossSpawned = true;
+            }
+        }
+
+        /**
+         * プレイヤーがダメージを受ける処理
+         * @param {number} damageAmount - 受けるダメージ量
+         */
+        function takeDamage(damageAmount) {
+            if (currentHealth <= 0) return;
+
+            currentHealth -= damageAmount;
+            if (currentHealth < 0) {
+                currentHealth = 0;
+            }
+            updateHealthDisplay();
+
+            if (currentHealth === 0) {
+                infoDisplay.innerHTML = '<strong>戦闘不能...</strong><br>ゲームオーバー。';
+                controls.unlock();
+                document.getElementById('instructions').innerHTML = '<p>GAME OVER</p><p>リロードして再挑戦してください。</p>';
+                document.getElementById('instructions').style.display = 'block';
+            }
+        }
+
+        /**
+         * スコア表示を更新
+         */
+        function updateScoreDisplay() {
+            scoreValueDisplay.textContent = score;
+        }
+
+        /**
+         * 体力表示を更新
+         */
+        function updateHealthDisplay() {
+            currentHealthDisplay.textContent = currentHealth;
+
+            // HUDの体力表示の色を変更
+            const healthElement = document.getElementById('current-health-hud');
+            if (currentHealth > maxHealth * 0.7) {
+                healthElement.style.color = '#00ff00'; // 緑
+            } else if (currentHealth > maxHealth * 0.3) {
+                healthElement.style.color = '#ffff00'; // 黄色
+            } else {
+                healthElement.style.color = '#ff0000'; // 赤
+            }
+        }
+
+        /**
+         * ステージ表示を更新
+         */
+        function updateStageDisplay() {
+            currentStageDisplay.textContent = currentStage;
+        }
+
+
+        /**
+         * 衝突判定ロジック
+         */
+        function checkCollision(newPosition) {
+            const playerBox = new THREE.Box3(
+                new THREE.Vector3(newPosition.x - playerRadius, 0, newPosition.z - playerRadius),
+                new THREE.Vector3(newPosition.x + playerRadius, Infinity, newPosition.z + playerRadius)
+            );
+
+            for (const wall of walls) {
+                const wallBox = new THREE.Box3().setFromObject(wall);
+                if (playerBox.intersectsBox(wallBox)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * 光源の作成（ステージ共通）
+         */
+        function createLights() {
+            // 暗いアンビエントライト
+            const ambientLight = new THREE.AmbientLight(0x550000, 3.0); 
+            scene.add(ambientLight);
+
+            // スポットライト (プレイヤーの視界を照らす)
+            const spotLight = new THREE.SpotLight(0xffffff, 1.5);
+            spotLight.position.set(0, 30, 0);
+            spotLight.angle = Math.PI / 4;
+            spotLight.penumbra = 0.5;
+            spotLight.decay = 2;
+            spotLight.distance = 200;
+            spotLight.castShadow = true;
+            spotLight.shadow.mapSize.width = 1024;
+            spotLight.shadow.mapSize.height = 1024;
+            spotLight.shadow.camera.near = 1;
+            spotLight.shadow.camera.far = 100;
+            scene.add(spotLight);
+        }
+
+        /**
+         * ステージをロードし、環境を構築
+         * @param {number} stageNum - ロードするステージ番号
+         */
+        function loadStage(stageNum) {
+            const config = stageConfigs[stageNum - 1];
+            if (!config) return;
+
+            // 1. 環境とモンスターのクリア
+            clearEnvironment();
+            
+            // 2. プレイヤーを初期位置に戻す
+            controls.getObject().position.set(0, 1.7, 0);
+            
+            // 3. 床の作成（ステージ間で共通）
+            createFloor();
+
+            // 4. 壁の作成（ステージ固有の迷路配置）
+            createWalls(config.wallConfig);
+
+            // 5. モンスターの作成
+            createMonstersForStage(config);
+
+            // 6. UIの更新
+            updateStageDisplay();
+            bossSpawned = false;
+        }
+        
+        /**
+         * 床の作成
+         */
+        function createFloor() {
+             // 床の作成 (暗い茶色のレンガ風) 
+            const floorGeometry = new THREE.PlaneGeometry(worldSize, worldSize);
+            const floorMaterial = new THREE.MeshPhongMaterial({ color: 0x4B3A2C, side: THREE.DoubleSide });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            floor.name = 'floor'; // 後で特定しやすいように名前を付ける
+            scene.add(floor);
+        }
+
+
+        /**
+         * シーンから壁とモンスターを削除する
+         */
+        function clearEnvironment() {
+            // モンスターを削除
+            monsters.forEach(m => scene.remove(m));
+            monsters = [];
+
+            // 壁を削除 (walls配列に入っているもの)
+            walls.forEach(w => scene.remove(w));
+            walls = [];
+
+            // 床を削除 (ステージ初期化時に再作成するため)
+            const floor = scene.getObjectByName('floor');
+            if (floor) scene.remove(floor);
+        }
+        
+        /**
+         * ステージIDに基づいて壁を配置
+         * @param {string} configId - 使用する迷路設定のID
+         */
+        function createWalls(configId) {
+            const wallMaterial = new THREE.MeshPhongMaterial({ color: 0x333333 });
+            const wallThickness = 1;
+            const wallHeight = 10;
+            
+            let wallDefinitions = [];
+
+            // すべてのステージに共通の外壁
+            wallDefinitions.push(
+                [worldSize, wallHeight, wallThickness, 0, wallHeight / 2, -worldSize / 2], 
+                [worldSize, wallHeight, wallThickness, 0, wallHeight / 2, worldSize / 2],  
+                [wallThickness, wallHeight, worldSize, -worldSize / 2, wallHeight / 2, 0], 
+                [wallThickness, wallHeight, worldSize, worldSize / 2, wallHeight / 2, 0]
+            );
+
+            // ステージごとの内壁定義
+            switch (configId) {
+                case 'maze1':
+                    wallDefinitions.push(
+                        [30, wallHeight, wallThickness, -30, wallHeight / 2, 0],
+                        [wallThickness, wallHeight, 20, 10, wallHeight / 2, 30],
+                        [wallThickness, wallHeight, 20, 10, wallHeight / 2, -20],
+                        [20, wallHeight, wallThickness, 30, wallHeight / 2, 10],
+                        [15, wallHeight, wallThickness, -15, wallHeight / 2, -20]
+                    );
+                    break;
+                case 'maze2':
+                    wallDefinitions.push(
+                        [40, wallHeight, wallThickness, -20, wallHeight / 2, -15],
+                        [wallThickness, wallHeight, 30, 20, wallHeight / 2, 0],
+                        [30, wallHeight, wallThickness, 0, wallHeight / 2, 35],
+                        [wallThickness, wallHeight, 40, -35, wallHeight / 2, 10],
+                        [10, wallHeight, wallThickness, 35, wallHeight / 2, -35]
+                    );
+                    break;
+                case 'maze3':
+                    wallDefinitions.push(
+                        [50, wallHeight, wallThickness, 0, wallHeight / 2, 25],
+                        [50, wallHeight, wallThickness, 0, wallHeight / 2, -25],
+                        [wallThickness, wallHeight, 50, -25, wallHeight / 2, 0],
+                        [wallThickness, wallHeight, 50, 25, wallHeight / 2, 0],
+                        [20, wallHeight, wallThickness, 0, wallHeight / 2, 0] // 中央の十字
+                    );
+                    break;
+                case 'maze4':
+                    wallDefinitions.push(
+                        [10, wallHeight, 10, -40, wallHeight / 2, -40],
+                        [10, wallHeight, 10, 40, wallHeight / 2, 40],
+                        [10, wallHeight, 10, -40, wallHeight / 2, 40],
+                        [10, wallHeight, 10, 40, wallHeight / 2, -40],
+                        [wallThickness, wallHeight, 70, 0, wallHeight / 2, 0], // 中央を縦に
+                        [70, wallHeight, wallThickness, 0, wallHeight / 2, 0]  // 中央を横に
+                    );
+                    break;
+                case 'maze5': // 最終ステージはより複雑な迷路
+                    wallDefinitions.push(
+                        [20, wallHeight, wallThickness, -30, wallHeight / 2, -30],
+                        [wallThickness, wallHeight, 20, -20, wallHeight / 2, -20],
+                        [20, wallHeight, wallThickness, 30, wallHeight / 2, 30],
+                        [wallThickness, wallHeight, 20, 20, wallHeight / 2, 20],
+                        [40, wallHeight, wallThickness, 0, wallHeight / 2, 10],
+                        [40, wallHeight, wallThickness, 0, wallHeight / 2, -10],
+                        [wallThickness, wallHeight, 30, 15, wallHeight / 2, -35],
+                        [wallThickness, wallHeight, 30, -15, wallHeight / 2, 35]
+                    );
+                    break;
+            }
+
+            wallDefinitions.forEach(def => {
+                const [width, height, depth, x, y, z] = def;
+                const geometry = new THREE.BoxGeometry(width, height, depth);
+                const wall = new THREE.Mesh(geometry, wallMaterial);
+                wall.position.set(x, y, z);
+                wall.castShadow = true;
+                wall.receiveShadow = true;
+                scene.add(wall);
+                walls.push(wall);
+            });
+        }
+        
+        /**
+         * ステージ設定に基づいてモンスターを作成
+         */
+        function createMonstersForStage(config) {
+            const positions = [
+                new THREE.Vector3(-40, 1.0, -40), new THREE.Vector3(40, 1.0, 40),
+                new THREE.Vector3(-10, 1.0, 20), new THREE.Vector3(25, 1.0, -35),
+                new THREE.Vector3(0, 1.0, 0), new THREE.Vector3(15, 1.0, 15),
+                new THREE.Vector3(-20, 1.0, -10), new THREE.Vector3(30, 1.0, -10),
+                new THREE.Vector3(-45, 1.0, 10), new THREE.Vector3(45, 1.0, -25),
+                new THREE.Vector3(-35, 1.0, 45), new THREE.Vector3(10, 1.0, -45),
+                new THREE.Vector3(-5, 1.0, 5), new THREE.Vector3(35, 1.0, 5),
+                new THREE.Vector3(-5, 1.0, -40), new THREE.Vector3(40, 1.0, 5),
+            ];
+
+            // 必要な数だけポジションをランダムに選ぶ
+            const monsterPositions = [];
+            for (let i = 0; i < config.monsterCount; i++) {
+                if (i < positions.length) {
+                    monsterPositions.push(positions[i]);
+                } else {
+                    // ポジションが足りなければ、ワールド内のランダムな位置に生成
+                    const x = (Math.random() - 0.5) * worldSize * 0.8;
+                    const z = (Math.random() - 0.5) * worldSize * 0.8;
+                    monsterPositions.push(new THREE.Vector3(x, 1.0, z));
+                }
+            }
+
+            monsterPositions.forEach(pos => {
+                createMonster(pos, false, config.monsterHealth, config.monsterSpeed);
+            });
+        }
+
+        /**
+         * モンスターを作成し、シーンに追加するヘルパー関数
+         */
+        function createMonster(position, isBoss = false, health, speed) {
+            let geometry;
+            let material;
+            let scale = 1;
+            let emissiveColor;
+
+            if (isBoss) {
+                geometry = new THREE.DodecahedronGeometry(2.0, 1); 
+                emissiveColor = 0x00ff00; // ボスは緑に光る
+                material = new THREE.MeshLambertMaterial({ color: 0x004400, emissive: emissiveColor, emissiveIntensity: 2.0 }); 
+                scale = 1.5;
+            } else {
+                geometry = new THREE.DodecahedronGeometry(1.0, 0);
+                emissiveColor = 0x8800ff; // 通常モンスターは紫に光る
+                material = new THREE.MeshLambertMaterial({ color: 0x330044, emissive: emissiveColor, emissiveIntensity: 1.5 }); 
+            }
+            
+            const monster = new THREE.Mesh(geometry, material.clone());
+            monster.position.copy(position);
+            monster.scale.set(scale, scale, scale);
+            monster.castShadow = true;
+            monster.userData = { 
+                isMonster: true, 
+                isBoss: isBoss, 
+                health: health, 
+                speed: speed,
+                lastAttackTime: 0,
+                baseEmissive: emissiveColor
+            }; 
+            scene.add(monster);
+            monsters.push(monster);
+        }
+
+        /**
+         * ボスキャラを出現させる処理
+         */
+        function spawnBoss() {
+            infoDisplay.innerHTML = `<strong>注意:</strong> STAGE ${currentStage} のボスが出現！`;
+            const config = stageConfigs[currentStage - 1];
+            
+            // ボスの出現位置は中心付近のランダムな位置
+            const bossPosition = new THREE.Vector3((Math.random() - 0.5) * 10, config.isBoss ? 2.0 : 1.0, (Math.random() - 0.5) * 10); 
+            
+            createMonster(bossPosition, true, config.bossHealth, config.bossSpeed); 
+        }
+
+        /**
+         * ミニマップを描画する処理
+         */
+        function drawMinimap() {
+            minimapContext.fillStyle = 'rgba(0, 0, 0, 0.8)';
+            minimapContext.fillRect(0, 0, mapSize, mapSize);
+
+            if (controls.isLocked === false && currentHealth > 0) return;
+
+            const playerObject = controls.getObject();
+            const playerX = playerObject.position.x;
+            const playerZ = playerObject.position.z;
+
+            // 2. モンスターを描画
+            monsters.forEach(monster => {
+                const mx = monster.position.x;
+                const mz = monster.position.z;
+
+                const mapX = (mx + worldSize / 2) * mapScale;
+                const mapZ = (mz + worldSize / 2) * mapScale;
+
+                minimapContext.beginPath();
+                minimapContext.arc(mapX, mapZ, monsterDotSize, 0, Math.PI * 2);
+                
+                if (monster.userData.isBoss) {
+                     minimapContext.fillStyle = 'red'; 
+                } else {
+                     minimapContext.fillStyle = 'yellow';
+                }
+                minimapContext.fill();
+            });
+
+            // 3. プレイヤーを描画 (シアンのドットと方向線)
+            
+            const mapPX = (playerX + worldSize / 2) * mapScale;
+            const mapPZ = (playerZ + worldSize / 2) * mapScale;
+
+            minimapContext.beginPath();
+            minimapContext.arc(mapPX, mapPZ, playerDotSize, 0, Math.PI * 2);
+            minimapContext.fillStyle = 'cyan';
+            minimapContext.fill();
+            
+            const playerDirection = new THREE.Vector3();
+            camera.getWorldDirection(playerDirection); 
+            
+            const angle = Math.atan2(playerDirection.x, playerDirection.z); 
+
+            const lineLength = playerDotSize * 2;
+            const lineX = mapPX + lineLength * Math.sin(angle);
+            const lineZ = mapPZ + lineLength * Math.cos(angle);
+            
+            minimapContext.beginPath();
+            minimapContext.moveTo(mapPX, mapPZ);
+            minimapContext.lineTo(lineX, lineZ);
+            minimapContext.strokeStyle = 'lime';
+            minimapContext.lineWidth = 2;
+            minimapContext.stroke();
+        }
+
+        /**
+         * アニメーションループ
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            const delta = (time - prevTime) / 1000;
+
+            if (controls.isLocked === true && currentHealth > 0) {
+                const playerObject = controls.getObject();
+
+                // プレイヤーの移動ロジック
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize(); 
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * 400.0 * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * 400.0 * delta;
+
+                const moveX = velocity.x * delta;
+                const moveZ = velocity.z * delta;
+
+                const newPlayerPosX_Z = playerObject.position.x - moveZ * playerObject.matrix.elements[8];
+                const newPlayerPosZ_Z = playerObject.position.z - moveZ * playerObject.matrix.elements[10];
+                const testPlayerPos_Z = new THREE.Vector3(newPlayerPosX_Z, playerObject.position.y, newPlayerPosZ_Z);
+                
+                if (!checkCollision(testPlayerPos_Z)) {
+                    playerObject.position.z = newPlayerPosZ_Z;
+                    playerObject.position.x = newPlayerPosX_Z;
+                } else {
+                    velocity.z = 0;
+                }
+                
+                const newPlayerPosX_X = playerObject.position.x - moveX * playerObject.matrix.elements[0];
+                const newPlayerPosZ_X = playerObject.position.z - moveX * playerObject.matrix.elements[2];
+                const testPlayerPos_X = new THREE.Vector3(newPlayerPosX_X, playerObject.position.y, newPlayerPosZ_X);
+                
+                if (!checkCollision(testPlayerPos_X)) {
+                    playerObject.position.x = newPlayerPosX_X;
+                    playerObject.position.z = newPlayerPosZ_X;
+                } else {
+                    velocity.x = 0;
+                }
+
+                playerObject.position.y = 1.7; 
+                
+                // モンスターのAIと攻撃処理
+                monsters.forEach(monster => {
+                    monster.lookAt(playerObject.position);
+                    
+                    const monsterMoveDirection = new THREE.Vector3();
+                    monsterMoveDirection.subVectors(playerObject.position, monster.position).normalize();
+                    
+                    const monsterSpeed = monster.userData.speed * delta;
+                    
+                    // モンスターが壁にぶつからないように単純な衝突回避を追加
+                    // 新しい位置をテスト
+                    const newPos = monster.position.clone().addScaledVector(monsterMoveDirection, monsterSpeed);
+                    
+                    // プレイヤーとモンスター間の距離が近すぎる場合は移動を制限
+                    const distToPlayer = playerObject.position.distanceTo(monster.position);
+                    
+                    if (distToPlayer > playerRadius + 0.5) { // プレイヤーにめり込まない程度の距離
+                         monster.position.copy(newPos);
+                    }
+
+
+                    monster.position.y = monster.userData.isBoss ? 2.0 : 1.0; 
+
+                    if (distToPlayer < attackRange) {
+                        if (time - monster.userData.lastAttackTime > 500) { 
+                            takeDamage(damagePerHit);
+                            monster.userData.lastAttackTime = time;
+                            
+                            // ダメージを受けたことを視覚的に示す (画面が赤く点滅)
+                            document.body.style.backgroundColor = 'rgba(150, 0, 0, 0.4)';
+                            setTimeout(() => {
+                                document.body.style.backgroundColor = '#200000';
+                            }, 50);
+                        }
+                    }
+
+                    // モンスターの回転アニメーション
+                    monster.rotation.x += 0.01;
+                    monster.rotation.y += 0.02;
+                });
+                
+                // モンスターが全て倒されていれば、ボスを出現させるか、次のステージへ
+                if (monsters.length === 0 && !bossSpawned) {
+                     // 現在のステージにボスがいる場合はボスを出現
+                    const config = stageConfigs[currentStage - 1];
+                    if (config) {
+                        spawnBoss();
+                        bossSpawned = true;
+                    }
+                }
+
+
+            } else if (currentHealth <= 0) {
+                velocity.set(0,0,0);
+                moveForward = moveBackward = moveLeft = moveRight = false;
+            }
+
+            drawMinimap();
+
+            prevTime = time;
+
+            renderer.render(scene, camera);
+        }
+        
+        // --- Three.jsのPointerLockControlsを組み込むための定義（シングルファイル対応） ---
+        class PointerLockControls extends THREE.EventDispatcher {
+
+            constructor(camera, domElement) {
+                super();
+                this.camera = camera;
+                this.domElement = domElement;
+
+                this.isLocked = false;
+                
+                this.pitchObject = new THREE.Object3D();
+                this.pitchObject.add(camera);
+
+                this.yawObject = new THREE.Object3D();
+                this.yawObject.position.y = 1.7; // 初期高さを設定
+                this.yawObject.add(this.pitchObject);
+
+                this.bindMethods();
+                this.connect();
+            }
+
+            bindMethods() {
+                this.onMouseMove = this.onMouseMove.bind(this);
+                this.onPointerlockChange = this.onPointerlockChange.bind(this);
+                this.onPointerlockError = this.onPointerlockError.bind(this);
+            }
+
+            connect() {
+                this.domElement.ownerDocument.addEventListener('mousemove', this.onMouseMove);
+                this.domElement.ownerDocument.addEventListener('pointerlockchange', this.onPointerlockChange);
+                this.domElement.ownerDocument.addEventListener('pointerlockerror', this.onPointerlockError);
+            }
+
+            disconnect() {
+                this.domElement.ownerDocument.removeEventListener('mousemove', this.onMouseMove);
+                this.domElement.ownerDocument.removeEventListener('pointerlockchange', this.onPointerlockChange);
+                this.domElement.ownerDocument.removeEventListener('pointerlockerror', this.onPointerlockError);
+            }
+
+            dispose() {
+                this.disconnect();
+            }
+
+            onPointerlockChange() {
+                if (this.domElement.ownerDocument.pointerLockElement === this.domElement) {
+                    this.dispatchEvent({ type: 'lock' });
+                    this.isLocked = true;
+                } else {
+                    this.dispatchEvent({ type: 'unlock' });
+                    this.isLocked = false;
+                }
+            }
+
+            onPointerlockError() {
+                console.error('PointerLockControls: unable to use Pointer Lock API');
+            }
+
+            onMouseMove(event) {
+                if (this.isLocked === false) return;
+
+                const movementX = event.movementX || event.mozMovementX || event.webkitMovementX || 0;
+                const movementY = event.movementY || event.webkitMovementY || event.mozMovementY || 0;
+
+                this.yawObject.rotation.y -= movementX * 0.002;
+                this.pitchObject.rotation.x -= movementY * 0.002;
+
+                this.pitchObject.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.pitchObject.rotation.x));
+            }
+
+            getObject() {
+                return this.yawObject;
+            }
+
+            getDirection(v) {
+                let direction = new THREE.Vector3(0, 0, -1);
+                direction.applyQuaternion(this.camera.quaternion);
+                return direction;
+            }
+
+            lock() {
+                this.domElement.requestPointerLock();
+            }
+
+            unlock() {
+                this.domElement.ownerDocument.exitPointerLock();
+            }
+        }
+        
+        // --- 初期化とアニメーション開始 ---
+        window.onload = function () {
+            init();
+            animate();
+        };
+
+    </script>
+</body>
+</html>
